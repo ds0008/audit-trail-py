@@ -1,9 +1,11 @@
+import csv
+import io
 import json
 import unittest
 from datetime import datetime, timezone
 from types import MappingProxyType
 
-from audit_reports import export_json, filter_entries, summarize
+from audit_reports import export_csv, export_json, filter_entries, summarize
 
 
 class ReportTests(unittest.TestCase):
@@ -31,6 +33,38 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(result, json.dumps(self.rows[1:], sort_keys=True))
         self.assertEqual(export_json(reversed(rows), actor="Ada"),
                          json.dumps(self.rows[1::-1], sort_keys=True))
+
+    def test_csv_filters_and_column_order(self):
+        header = "index,timestamp,actor,action,prev_hash,hash\r\n"
+        midnight = "2026-01-02T00:00:00Z"
+        report = export_csv(iter(self.rows), actor="Ada", action="write",
+                            since=midnight, until=midnight)
+        self.assertEqual(report, header + "4,2026-01-02T06:00:00+06:00,Ada,write,h3,h4\r\n")
+        self.assertEqual(export_csv(self.rows, actor="missing"), header)
+        with self.assertRaises(ValueError):
+            export_csv([], since="invalid")
+
+    def test_csv_quotes_multiline_fields_and_omits_metadata(self):
+        name = 'Zoë, "ops"\r\nteam'
+        row = dict(self.rows[0], actor=name, metadata="private")
+        report = export_csv([self.rows[1], row])
+        records = list(csv.DictReader(io.StringIO(report, newline="")))
+        self.assertEqual([r["index"] for r in records], ["4", "3"])
+        self.assertEqual(records[1]["actor"], name)
+        self.assertNotIn("private", report)
+
+    def test_csv_escapes_after_filtering_without_mutating_records(self):
+        for prefix in ("=", "+", "-", "@", "\t", "\r", "\n", "  =", "\ufeff+", "＠"):
+            with self.subTest(prefix=prefix):
+                actor = prefix + "test"
+                row = dict(self.rows[0], actor=actor, action="@cmd", prev_hash="-x", hash="+y")
+                report = export_csv([MappingProxyType(row)], actor=actor)
+                record = next(csv.DictReader(io.StringIO(report, newline="")))
+                self.assertEqual(record["actor"], "'" + actor)
+                self.assertEqual(record["action"], "'@cmd")
+                self.assertEqual(record["prev_hash"], "'-x")
+                self.assertEqual(record["hash"], "'+y")
+                self.assertEqual(json.loads(export_json([row]))[0]["actor"], actor)
 
     def test_summary_of_one_shot_stream(self):
         self.assertEqual(summarize(iter(self.rows)), {

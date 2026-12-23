@@ -1,5 +1,7 @@
 """Read-only reports for iterables of JSON-compatible audit records."""
 
+import csv
+import io
 import json
 from collections import Counter
 from datetime import datetime
@@ -40,6 +42,30 @@ def export_json(entries, **filters):
     """Serialize matches without renumbering or recalculating chain fields."""
     rows = [dict(entry) for entry in filter_entries(entries, **filters)]
     return json.dumps(rows, sort_keys=True, allow_nan=False)
+
+
+_CSV_COLUMNS = ("index", "timestamp", "actor", "action", "prev_hash", "hash")
+
+
+def _csv_cell(value):
+    # CSV quoting protects field boundaries, not spreadsheet interpretation.
+    if isinstance(value, str):
+        start = value.lstrip().lstrip("\ufeff").lstrip()
+        if value.startswith(("\t", "\r", "\n")) or start.startswith(
+            ("=", "+", "-", "@", "＝", "＋", "－", "＠")
+        ):
+            return "'" + value
+    return value
+
+
+def export_csv(entries, **filters):
+    """Return a fixed-column CSV report, including a header for empty results."""
+    output = io.StringIO(newline="")
+    writer = csv.writer(output, lineterminator="\r\n")
+    writer.writerow(_CSV_COLUMNS)
+    for entry in filter_entries(entries, **filters):
+        writer.writerow(_csv_cell(entry[key]) for key in _CSV_COLUMNS)
+    return output.getvalue()
 
 
 def summarize(entries, **filters):
